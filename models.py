@@ -26,37 +26,52 @@ class Task:
 
 @dataclass
 class Player:
-    """プレイヤー情報（レベル・XP・将来のステータス）"""
-    level: int = 1
-    xp: int = 0
-    status: Dict = None
-
-    def __post_init__(self):
-        if self.status is None:
-            self.status = {}
+    """
+    シンプルなプレイヤークラス。
+    - level: 現在レベル（int）
+    - xp: 現在のXP（int）
+    add_xp(amount) で XP を追加し、必要に応じてレベルアップする。
+    """
+    def __init__(self, level: int = 1, xp: int = 0):
+        self.level = int(level)
+        self.xp = int(xp)
 
     def required_xp(self) -> int:
-        """現在レベルで次レベルに必要なXP（例: 100 + (level - 1) * 20）"""
-        return 100 + (self.level - 1) * 20
+        """次レベルに必要なXP（簡易式: 100 * 現在レベル）"""
+        return 100 * self.level
 
-    def add_xp(self, amount: int) -> int:
+    def add_xp(self, amount: int):
         """
-        XPを追加してレベルアップを処理。
-        戻り値は上がったレベル数。
+        XP を追加してレベルアップ処理を行う。
+        - amount は正の整数を期待する（<=0 なら無視）。
+        - 複数レベルアップする可能性を考慮。
         """
-        self.xp += amount
-        leveled = 0
+        try:
+            amt = int(amount)
+        except (TypeError, ValueError):
+            return
+
+        if amt <= 0:
+            return
+
+        self.xp += amt
+
+        # レベルアップ（必要XP を計算して複数回上がる場合にも対応）
         while self.xp >= self.required_xp():
             self.xp -= self.required_xp()
             self.level += 1
-            leveled += 1
-        return leveled
 
     def to_dict(self) -> Dict:
         """JSON保存用に辞書化"""
-        return {"level": self.level, "xp": self.xp, "status": self.status}
+        return {
+            "level": self.level,
+            "xp": self.xp,
+                }
 
     @staticmethod
     def from_dict(d: Dict):
         """辞書からPlayerを復元"""
-        return Player(level=d.get("level", 1), xp=d.get("xp", 0), status=d.get("status", {}))
+        return Player(
+            level=d.get("level", 1),
+            xp=d.get("xp", 0)
+        )
