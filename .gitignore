@@ -4,6 +4,7 @@ __pycache__/
 
 # セーブデータ
 save.json
+data.json
 
 # 仮想環境
 venv/
