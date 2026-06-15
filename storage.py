@@ -1,60 +1,80 @@
 # python
-# File: `storage.py`
 import json
-from pathlib import Path
-from typing import Tuple, List
-from models import Player, Task
+from models import Task, Player
 
-DATA_FILE = Path("data.json")
+DATA_FILE = "data.json"
 
-
-def _task_to_dict(task: Task) -> dict:
-    """Task オブジェクトを保存可能な dict に変換"""
-    return {
-        "text": task.text,
-        "difficulty": task.difficulty,
-        "completed": getattr(task, "completed", False),
-        "awarded": getattr(task, "awarded", False),
-        "created_at": getattr(task, "created_at", None),
-        "completed_at": getattr(task, "completed_at", None),
+def _task_to_dict(t: Task) -> dict:
+    """Task を JSON 互換の dict に変換（deleted / hidden を含める）"""
+    d = {
+        "text": t.text,
+        "difficulty": t.difficulty,
     }
-
+    if getattr(t, "created_at", None) is not None:
+        d["created_at"] = t.created_at
+    if getattr(t, "completed_at", None) is not None:
+        d["completed_at"] = t.completed_at
+    # awarded が存在すれば保存
+    d["awarded"] = getattr(t, "awarded", False)
+    # 既存ソフト削除フラグ
+    d["deleted"] = getattr(t, "deleted", False)
+    # 新規表示用フラグ（論理リセット等で使用）
+    d["hidden"] = getattr(t, "hidden", False)
+    return d
 
 def _dict_to_task(d: dict) -> Task:
     """保存された dict から Task を復元"""
     t = Task(text=d.get("text", ""), difficulty=d.get("difficulty", "普通"))
-    t.completed = bool(d.get("completed", False))
-    t.awarded = bool(d.get("awarded", False))
     t.created_at = d.get("created_at")
     t.completed_at = d.get("completed_at")
+    t.awarded = d.get("awarded", False)
+    t.deleted = d.get("deleted", False)
+    # backward compatible: 無ければ False
+    t.hidden = d.get("hidden", False)
     return t
 
-
-def save_data(player: Player, tasks: list, history: list) -> None:
-    """player, tasks, history を JSON に保存する"""
-    data = {
-        "player": {"level": getattr(player, "level", 1), "xp": getattr(player, "xp", 0)},
-        "tasks": [_task_to_dict(t) for t in tasks],
-        "history": [_task_to_dict(t) for t in history],
+def save_data(player, tasks, history):
+    """
+    player は既存の扱いを維持する（保存形式を壊さないよう極力変更しない）。
+    ここでは tasks/history の task 部分のみ拡張して保存する例を示す。
+    """
+    # player の保存方法は既存コードに合わせる（例: player を dict にして保存する場合はそのまま使う）
+    # 以下は単純化した例。既存実装に差し替えてください。
+    data = {}
+    # Player を既存実装に合わせてシリアライズする部分は維持すること
+    data["player"] = {
+        "level": getattr(player, "level", 1),
+        "xp": getattr(player, "xp", 0),
     }
-    DATA_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    data["tasks"] = [_task_to_dict(t) for t in tasks]
+    data["history"] = [_task_to_dict(t) for t in history]
 
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
 
-def load_data() -> Tuple[Player, List[Task], List[Task]]:
-    """保存ファイルから player, tasks, history を読み込む"""
-    if not DATA_FILE.exists():
-        # デフォルトを返す
-        return Player(), [], []
-
+def load_data():
+    """
+    既存の load 実装を壊さないよう、読み込み後に Task に hidden を補完する。
+    返り値: (player, tasks_list, history_list)
+    """
     try:
-        raw = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        # 破損している場合は初期化
-        return Player(), [], []
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        # 既存初期化ロジックを再現する（簡易例）
+        player = Player()  # 既存 Player のコンストラクタに合わせる
+        tasks = []
+        history = []
+        return player, tasks, history
 
-    p_raw = raw.get("player", {})
-    player = Player(level=p_raw.get("level", 1), xp=p_raw.get("xp", 0))
+    # Player の復元は既存実装に合わせてください（例を示します）
+    p_data = data.get("player", {})
+    player = Player()
+    if "level" in p_data:
+        player.level = p_data.get("level", 1)
+    if "xp" in p_data:
+        player.xp = p_data.get("xp", 0)
 
-    tasks = [_dict_to_task(d) for d in raw.get("tasks", [])]
-    history = [_dict_to_task(d) for d in raw.get("history", [])]
+    tasks = [_dict_to_task(td) for td in data.get("tasks", [])]
+    history = [_dict_to_task(td) for td in data.get("history", [])]
     return player, tasks, history

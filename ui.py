@@ -1,5 +1,4 @@
 # python
-# File: `ui.py`
 import customtkinter as ctk
 import tkinter as tk
 import tkinter.messagebox as mb
@@ -14,12 +13,10 @@ ctk.set_default_color_theme("blue")
 
 
 def _now_str() -> str:
-    """現在時刻を 'YYYY-MM-DD HH:MM' 形式で返す"""
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
 class ToDoGamifyApp(ctk.CTk):
-    """メイン UI。未完了タスクは `tasks`、完了履歴は `history` に分離する実装。"""
     def __init__(self):
         super().__init__()
         self.title("ゲーミフィケーション ToDo")
@@ -29,7 +26,7 @@ class ToDoGamifyApp(ctk.CTk):
         # データのロード（player, tasks, history を受け取る）
         self.player, self.tasks, self.history = storage.load_data()
 
-        # 既存データに created_at / completed_at / awarded がなければ補完する
+        # 既存データに欠損属性があれば補完する（安全なマイグレーション）
         migrated = False
         for lst in (self.tasks, self.history):
             for t in lst:
@@ -41,6 +38,13 @@ class ToDoGamifyApp(ctk.CTk):
                     migrated = True
                 if not hasattr(t, "awarded"):
                     t.awarded = getattr(t, "awarded", False)
+                    migrated = True
+                # 新規追加: hidden フラグを補完（既存データ互換のため）
+                if not hasattr(t, "hidden"):
+                    t.hidden = False
+                    migrated = True
+                if not hasattr(t, "deleted"):
+                    t.deleted = getattr(t, "deleted", False)
                     migrated = True
         if migrated:
             storage.save_data(self.player, self.tasks, self.history)
@@ -66,7 +70,7 @@ class ToDoGamifyApp(ctk.CTk):
         add_btn = ctk.CTkButton(entry_frame, text="追加", width=80, command=self.add_task)
         add_btn.pack(side="right", padx=(6,12), pady=12)
 
-        # コントロール（履歴表示・リセット）
+        # コントロール（履歴表示・リセット・論理リセット）
         ctrl = ctk.CTkFrame(self, corner_radius=8)
         ctrl.pack(fill="x", padx=12, pady=(6, 6))
         hist_btn = ctk.CTkButton(ctrl, text="履歴表示", width=100, command=self.show_history)
@@ -75,28 +79,38 @@ class ToDoGamifyApp(ctk.CTk):
                                   hover_color="#c9302c", command=self.reset_all)
         reset_btn.pack(side="left", padx=(6,12), pady=8)
 
-        # タスクリスト（未完了のみ表示）
+        # 新規: 論理リセットボタン（物理削除は行わず表示を初期化する）
+        logical_reset_btn = ctk.CTkButton(ctrl, text="論理リセット", width=140,
+                                          fg_color="#f0ad4e", hover_color="#ec971f",
+                                          command=self.logical_reset)
+        logical_reset_btn.pack(side="left", padx=(6,12), pady=8)
+
+        # タスクリスト（未完了かつ表示フラグが立っていないもののみ表示）
         self.scroll = ctk.CTkScrollableFrame(self, label_text="タスク", corner_radius=8)
         self.scroll.pack(fill="both", expand=True, padx=12, pady=(6,12))
 
         # UI 上の行を追跡（id(task) -> UI 情報）
         self.ui_rows = {}
 
-        # 既存の未完了タスクを表示
+        # 既存の未完了タスクを表示（deleted または hidden のものは非表示）
         for t in list(self.tasks):
+            if not self._is_visible_task(t):
+                continue
             self._create_task_row(t)
 
         self.update_status()
 
+    def _is_visible_task(self, task: Task) -> bool:
+        """表示対象か判定: deleted または hidden が立っているものは表示しない"""
+        return not getattr(task, "deleted", False) and not getattr(task, "hidden", False)
+
     def update_status(self):
-        """ステータス表示とXPバーを更新"""
         req = self.player.required_xp()
         self.status_label.configure(text=f"レベル: {self.player.level}   XP: {self.player.xp}/{req}")
         prog = min(1.0, self.player.xp / req if req > 0 else 0)
         self.xp_bar.set(prog)
 
     def add_task(self):
-        """新規タスクを追加（created_at を設定）"""
         text = self.entry.get().strip()
         if not text:
             return
@@ -105,52 +119,42 @@ class ToDoGamifyApp(ctk.CTk):
         task.created_at = _now_str()
         task.completed_at = None
         task.awarded = False
+        # 新規タスクは表示される状態で追加
+        task.deleted = False
+        task.hidden = False
         self.tasks.append(task)
         self._create_task_row(task)
         self.entry.delete(0, "end")
         storage.save_data(self.player, self.tasks, self.history)
 
     def _create_task_row(self, task: Task):
-        """
-        未完了タスクの行を作成する。
-        - 完了は取り消せないため「完了」ボタンで処理して tasks -> history に移す。
-        """
         row = ctk.CTkFrame(self.scroll, fg_color="transparent")
         row.pack(fill="x", pady=6, padx=6)
 
-        # タスク表示（難易度 + テキスト）
         text_label = ctk.CTkLabel(row, text=f"[{task.difficulty}] {task.text}", anchor="w")
         text_label.pack(side="left", fill="x", expand=True, padx=(6,4), pady=6)
 
-        # 追加日時表示（完了日時は完了時に history に入るため here は None の場合が多い）
         created = getattr(task, "created_at", None)
         times_label = ctk.CTkLabel(row, text=f"追加: {created}", width=240, anchor="w",
                                    font=ctk.CTkFont(size=10))
         times_label.pack(side="right", padx=(4,6), pady=6)
 
-        # 完了ボタン（取り消し不可）
         def on_complete():
-            """タスクを完了として扱い、完了日時設定・XP付与・history へ移動する"""
-            # 完了日時を最初にのみ設定
             if not getattr(task, "completed_at", None):
                 task.completed_at = _now_str()
-            # XP付与（Player.add_xp を前提）
             if not getattr(task, "awarded", False):
                 xp = logic.xp_for_task(task)
                 self.player.add_xp(xp)
                 task.awarded = True
-            # 移動: history に追加し、tasks から削除
+            # 完了扱い: history に追加し、tasks から削除（物理削除ではない）
             self.history.append(task)
             try:
                 self.tasks.remove(task)
             except ValueError:
-                # もし tasks に存在しなければ問題ない（防御的）
                 pass
-            # UI 行を破棄して追跡から外す
             info = self.ui_rows.pop(id(task), None)
             if info:
                 info["frame"].destroy()
-            # 保存とステータス更新
             storage.save_data(self.player, self.tasks, self.history)
             self.update_status()
 
@@ -158,25 +162,20 @@ class ToDoGamifyApp(ctk.CTk):
                                      hover_color="#4cae4c", command=on_complete)
         complete_btn.pack(side="right", padx=(4,6), pady=6)
 
-        # 削除ボタン（未完了タスクを完全に削除する）
         def on_delete():
+            # 既存のソフト削除（誤操作保護）
+            task.deleted = True
             info = self.ui_rows.pop(id(task), None)
             if info:
                 info["frame"].destroy()
-            try:
-                self.tasks.remove(task)
-            except ValueError:
-                pass
             storage.save_data(self.player, self.tasks, self.history)
 
         del_btn = ctk.CTkButton(row, text="削除", width=72, command=on_delete)
         del_btn.pack(side="right", padx=(4,6), pady=6)
 
-        # UI 追跡登録
         self.ui_rows[id(task)] = {"frame": row, "label": text_label, "times": times_label}
 
     def show_history(self):
-        """history に保存された完了済みタスクをスクロール可能に表示"""
         hist_win = ctk.CTkToplevel(self)
         hist_win.title("完了タスク履歴")
         hist_win.geometry("600x400")
@@ -186,6 +185,9 @@ class ToDoGamifyApp(ctk.CTk):
 
         lines = []
         for t in self.history:
+            # hidden/deleted を考慮して表示制御（論理リセット済のものは表示されない）
+            if getattr(t, "deleted", False) or getattr(t, "hidden", False):
+                continue
             created = getattr(t, "created_at", "----")
             completed = getattr(t, "completed_at", "----")
             lines.append(f"[{t.difficulty}] {t.text}\n  追加: {created}  完了: {completed}\n")
@@ -197,8 +199,34 @@ class ToDoGamifyApp(ctk.CTk):
 
         st.configure(state="disabled")
 
+    def logical_reset(self):
+        """論理リセット: データは保持したままUI上に表示される内容を初期化する"""
+        ok = mb.askyesno("確認", "論理リセットを実行しますか？\n（データは保持され、表示のみ初期化されます）")
+        if not ok:
+            return
+
+        # UI上の行を破棄（ユーザーから見える項目のみ）
+        for info in list(self.ui_rows.values()):
+            info["frame"].destroy()
+        self.ui_rows.clear()
+
+        # 表示用フラグを立ててユーザーから見えないようにする（データは保持）
+        for t in self.tasks:
+            t.hidden = True
+        for t in self.history:
+            t.hidden = True
+
+        # プレイヤー表示上は初期化（実データは上書きしてよい：アプリ上の進行状態リセット）
+        if hasattr(self.player, "level"):
+            self.player.level = 1
+        if hasattr(self.player, "xp"):
+            self.player.xp = 0
+
+        storage.save_data(self.player, self.tasks, self.history)
+        self.update_status()
+        mb.showinfo("完了", "論理リセットを実行しました。\n（データは保持されています）")
+
     def reset_all(self):
-        """二重確認ののちプレイヤー・tasks・history を初期化して保存"""
         ok1 = mb.askyesno("確認", "全データ（プレイヤー、タスク、履歴）を削除します。続行しますか？")
         if not ok1:
             return
@@ -206,12 +234,10 @@ class ToDoGamifyApp(ctk.CTk):
         if not ok2:
             return
 
-        # UI上の行を削除
         for info in list(self.ui_rows.values()):
             info["frame"].destroy()
         self.ui_rows.clear()
 
-        # データ初期化
         self.tasks.clear()
         self.history.clear()
         if hasattr(self.player, "level"):
@@ -224,12 +250,8 @@ class ToDoGamifyApp(ctk.CTk):
         mb.showinfo("完了", "全データを初期化しました。")
 
     def delete_task(self, task: Task):
-        """既存の削除 API。未完了タスクのみ対象（history には影響しない）"""
+        task.deleted = True
         info = self.ui_rows.pop(id(task), None)
         if info:
             info["frame"].destroy()
-        try:
-            self.tasks.remove(task)
-            storage.save_data(self.player, self.tasks, self.history)
-        except ValueError:
-            pass
+        storage.save_data(self.player, self.tasks, self.history)

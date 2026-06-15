@@ -1,14 +1,20 @@
 # python
 from dataclasses import dataclass, asdict
 from typing import Dict
+from dataclasses import dataclass
+from typing import Optional
 
 @dataclass
 class Task:
-    """タスクのデータモデル"""
     text: str
-    difficulty: str = "普通"  # "簡単", "普通", "難しい"
-    completed: bool = False
-    awarded: bool = False  # XPが付与済みかどうか
+    difficulty: str = "普通"
+    # 既存のソフト削除フラグ（誤操作保護などに使用）
+    deleted: bool = False
+    # 表示制御フラグ：論理リセットやアーカイブ用途（物理削除は禁止）
+    hidden: bool = False
+    created_at: Optional[str] = None
+    completed_at: Optional[str] = None
+    awarded: bool = False
 
     def to_dict(self) -> Dict:
         """JSON保存用に辞書化"""
@@ -22,6 +28,9 @@ class Task:
             difficulty=d.get("difficulty", "普通"),
             completed=d.get("completed", False),
             awarded=d.get("awarded", False),
+            created_at=d.get("created_at"),
+            completed_at=d.get("completed_at"),
+            deleted=d.get("deleted", False),
         )
 
 @dataclass
